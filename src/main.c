@@ -53,6 +53,18 @@ int main() {
 	
 	accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
 	printf("Client connected\n");
+
+	int client_fd = accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
+	if (client_fd < 0) {
+		printf("Accept failed: %s \n", strerror(errno));
+		return 1;
+	}
+
+	const char *response = "+PONG\r\n";
+	if (send(client_fd, response, strlen(response), 0) < 0) {
+		printf("Send failed: %s \n", strerror(errno));
+		return 1;
+	}
 	
 	close(server_fd);
 
