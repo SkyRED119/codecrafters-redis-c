@@ -59,10 +59,12 @@ int main() {
 
 	printf("Client connected\n");
 
-	char buf[100];
+	char buf[1024];
+	const char *response = "+PONG\r\n";
 
-	while (fgets(buf, sizeof(buf), client_fd) != NULL) {
-		const char *response = "+PONG\r\n";
+	while (1) {
+		size_t bytes_read = recv(client_fd, buf, sizeof(buf), 0);
+		if (bytes_read <= 0) break;
 		if (send(client_fd, response, strlen(response), 0) < 0) {
 			printf("Send failed: %s \n", strerror(errno));
 			return 1;
