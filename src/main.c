@@ -9,6 +9,8 @@
 #include <pthread.h>
 #include <stdbool.h>
 
+void send_response(char buf[1024], int client_fd);
+
 int main() {
 	// Disable output buffering
 	setbuf(stdout, NULL);
