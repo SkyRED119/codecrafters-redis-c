@@ -66,6 +66,7 @@ int main() {
 		return 1;
 	}
 	
+	close(client_fd);
 	close(server_fd);
 
 	return 0;
