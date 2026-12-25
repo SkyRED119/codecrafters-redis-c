@@ -69,10 +69,10 @@ int main() {
 	printf("Client connected\n");
 
 	char buf[1024];
+	pthread_t threads[100];
+	int index = 0;
 
 	while (true) {
-		pthread_t this_thread;
-
 		thread_args_t *arg = malloc(sizeof(thread_args_t));
 		if (arg == NULL) exit(1);
 
@@ -92,12 +92,19 @@ int main() {
 		strncpy(arg->buf, buf, sizeof(arg->buf) - 1);
 		arg->buf[sizeof(arg->buf) - 1] = '\0';
 
-		if (pthread_create(&this_thread, NULL, (void *(*)(void *))send_response, (void *)arg) != 0) {
+		if (pthread_create(&threads[index++], NULL, (void *(*)(void *))send_response, (void *)arg) != 0) {
 			printf("Thread creation failed: %s \n", strerror(errno));
 			exit(1);
 		}
 
-		pthread_join(this_thread, NULL);
+		if (index >= 100) {
+			printf("Too many threads\n!!!!");
+			break;
+		}
+	}
+
+	for (int i = 0; i < index; i++) {
+		pthread_join(threads[i], NULL);
 	}
 
 	close(client_fd);
