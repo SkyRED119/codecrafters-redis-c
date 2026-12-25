@@ -59,10 +59,14 @@ int main() {
 
 	printf("Client connected\n");
 
-	const char *response = "+PONG\r\n";
-	if (send(client_fd, response, strlen(response), 0) < 0) {
-		printf("Send failed: %s \n", strerror(errno));
-		return 1;
+	char buf[100];
+
+	while (fgets(buf, sizeof(buf), client_fd) != NULL) {
+		const char *response = "+PONG\r\n";
+		if (send(client_fd, response, strlen(response), 0) < 0) {
+			printf("Send failed: %s \n", strerror(errno));
+			return 1;
+		}
 	}
 	
 	close(client_fd);
