@@ -51,14 +51,13 @@ int main() {
 	printf("Waiting for a client to connect...\n");
 	client_addr_len = sizeof(client_addr);
 	
-	accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
-	printf("Client connected\n");
-
 	int client_fd = accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
 	if (client_fd < 0) {
-		printf("Accept failed: %s \n", strerror(errno));
-		return 1;
-	}
+			printf("Accept failed: %s \n", strerror(errno));
+			return 1;
+		}
+
+	printf("Client connected\n");
 
 	const char *response = "+PONG\r\n";
 	if (send(client_fd, response, strlen(response), 0) < 0) {
