@@ -6,6 +6,8 @@
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#include <pthread.h>
+#include <stdbool.h>
 
 int main() {
 	// Disable output buffering
@@ -60,19 +62,33 @@ int main() {
 	printf("Client connected\n");
 
 	char buf[1024];
-	const char *response = "+PONG\r\n";
 
-	while (1) {
-		size_t bytes_read = recv(client_fd, buf, sizeof(buf), 0);
-		if (bytes_read <= 0) break;
-		if (send(client_fd, response, strlen(response), 0) < 0) {
-			printf("Send failed: %s \n", strerror(errno));
-			return 1;
+	while (true) {
+		memset(buf, 0, sizeof(buf));
+		int bytes_received = recv(client_fd, buf, sizeof(buf) - 1, 0);
+		if (bytes_received < 0) {
+			printf("Receive failed: %s \n", strerror(errno));
+			exit(1);
+		} else if (bytes_received == 0) {
+			printf("Client disconnected\n");
+			break;
 		}
+
+		printf("Received: %s\n", buf);
+
+		send_response(buf, client_fd);
 	}
-	
+
 	close(client_fd);
 	close(server_fd);
 
 	return 0;
+}
+
+void send_response(char buf[1024], int client_fd) {
+	const char *response = "+PONG\r\n";
+	if (send(client_fd, response, strlen(response), 0) < 0) {
+		printf("Send failed: %s \n", strerror(errno));
+		exit(1);
+	}
 }
