@@ -9,7 +9,12 @@
 #include <pthread.h>
 #include <stdbool.h>
 
-void send_response(char buf[1024], int client_fd);
+void send_response(void *arg);
+
+typedef struct {
+	char buf[1024];
+	int client_fd;
+} thread_args_t;
 
 int main() {
 	// Disable output buffering
@@ -66,6 +71,11 @@ int main() {
 	char buf[1024];
 
 	while (true) {
+		pthread_t this_thread;
+
+		thread_args_t *arg = malloc(sizeof(thread_args_t));
+		if (arg == NULL) exit(1);
+
 		memset(buf, 0, sizeof(buf));
 		int bytes_received = recv(client_fd, buf, sizeof(buf) - 1, 0);
 		if (bytes_received < 0) {
@@ -78,7 +88,16 @@ int main() {
 
 		printf("Received: %s\n", buf);
 
-		send_response(buf, client_fd);
+		arg->client_fd = client_fd;
+		strncpy(arg->buf, buf, sizeof(arg->buf) - 1);
+		arg->buf[sizeof(arg->buf) - 1] = '\0';
+
+		if (pthread_create(&this_thread, NULL, (void *(*)(void *))send_response, (void *)arg) != 0) {
+			printf("Thread creation failed: %s \n", strerror(errno));
+			exit(1);
+		}
+
+		pthread_join(this_thread, NULL);
 	}
 
 	close(client_fd);
@@ -87,10 +106,18 @@ int main() {
 	return 0;
 }
 
-void send_response(char buf[1024], int client_fd) {
+void send_response(void *arg) {
+	thread_args_t *args = (thread_args_t *) arg;
+	int client_fd = args->client_fd;
+	char buf[1024];
+	strncpy(buf, args->buf, sizeof(buf) - 1);
+	buf[sizeof(buf) - 1] = '\0';
+
 	const char *response = "+PONG\r\n";
 	if (send(client_fd, response, strlen(response), 0) < 0) {
 		printf("Send failed: %s \n", strerror(errno));
 		exit(1);
 	}
+
+	free(args);
 }
