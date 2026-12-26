@@ -9,7 +9,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 
-void send_response(void *arg);
+void *send_response(void *client_fd_ptr);
 
 typedef struct {
 	char buf[1024];
@@ -59,72 +59,39 @@ int main() {
 	
 	printf("Waiting for a client to connect...\n");
 	client_addr_len = sizeof(client_addr);
-	
-	int client_fd = accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
-	if (client_fd < 0) {
-			printf("Accept failed: %s \n", strerror(errno));
-			return 1;
-		}
-
-	printf("Client connected\n");
-
-	char buf[1024];
-	pthread_t threads[100];
-	int index = 0;
 
 	while (true) {
-		thread_args_t *arg = malloc(sizeof(thread_args_t));
-		if (arg == NULL) exit(1);
+		int client_fd = accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
+		if (client_fd < 0) {
+				printf("Accept failed: %s \n", strerror(errno));
+				break;
+			}
 
-		memset(buf, 0, sizeof(buf));
-		int bytes_received = recv(client_fd, buf, sizeof(buf) - 1, 0);
-		if (bytes_received < 0) {
-			printf("Receive failed: %s \n", strerror(errno));
-			exit(1);
-		} else if (bytes_received == 0) {
-			printf("Client disconnected\n");
-			break;
-		}
+		printf("Client connected\n");
 
-		printf("Received: %s\n", buf);
+		pthread_t this_thread;
 
-		arg->client_fd = client_fd;
-		strncpy(arg->buf, buf, sizeof(arg->buf) - 1);
-		arg->buf[sizeof(arg->buf) - 1] = '\0';
-
-		if (pthread_create(&threads[index++], NULL, (void *(*)(void *))send_response, (void *)arg) != 0) {
-			printf("Thread creation failed: %s \n", strerror(errno));
-			exit(1);
-		}
-
-		if (index >= 100) {
-			printf("Too many threads\n!!!!");
-			break;
-		}
+		pthread_create(&this_thread, NULL, send_response, (void *)&client_fd);
+		pthread_detach(this_thread);
 	}
 
-	for (int i = 0; i < index; i++) {
-		pthread_join(threads[i], NULL);
-	}
-
-	close(client_fd);
 	close(server_fd);
 
 	return 0;
 }
 
-void send_response(void *arg) {
-	thread_args_t *args = (thread_args_t *) arg;
-	int client_fd = args->client_fd;
-	char buf[1024];
-	strncpy(buf, args->buf, sizeof(buf) - 1);
-	buf[sizeof(buf) - 1] = '\0';
+void *send_response(void *client_fd_ptr) {
+	int client_fd = *(int *)client_fd_ptr;
+	free(client_fd_ptr);
 
+	char buf[1024];
 	const char *response = "+PONG\r\n";
-	if (send(client_fd, response, strlen(response), 0) < 0) {
-		printf("Send failed: %s \n", strerror(errno));
-		exit(1);
+	while (true) {
+		ssize_t bytes_read = recv(client_fd, buf, sizeof(buf), 0);
+		if (bytes_read <= 0) break;
+		send(client_fd, response, strlen(response), 0);
 	}
 
-	free(args);
+	close(client_fd);
+	return NULL;
 }
