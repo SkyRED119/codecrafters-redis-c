@@ -11,11 +11,6 @@
 
 void *send_response(void *client_fd_ptr);
 
-typedef struct {
-	char buf[1024];
-	int client_fd;
-} thread_args_t;
-
 int main() {
 	// Disable output buffering
 	setbuf(stdout, NULL);
@@ -24,8 +19,7 @@ int main() {
 	// You can use print statements as follows for debugging, they'll be visible when running tests.
 	printf("Logs from your program will appear here!\n");
 	
-	int server_fd, client_addr_len;
-	struct sockaddr_in client_addr;
+	int server_fd;
 	
 	server_fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (server_fd == -1) {
@@ -58,21 +52,39 @@ int main() {
 	}
 	
 	printf("Waiting for a client to connect...\n");
-	client_addr_len = sizeof(client_addr);
 
 	while (true) {
-		int client_fd = accept(server_fd, (struct sockaddr *) &client_addr, &client_addr_len);
+		int client_fd = accept(server_fd, NULL, NULL);
 		if (client_fd < 0) {
-				printf("Accept failed: %s \n", strerror(errno));
-				break;
+			if (errno == EINTR) continue;
+			printf("Accept failed: %s \n", strerror(errno));
+			break;
 			}
 
 		printf("Client connected\n");
 
-		pthread_t this_thread;
+		int *client_fd_arg = malloc(sizeof(*client_fd_arg));
+		if (client_fd_arg == NULL) {
+			printf("Could not allocate client thread arguments\n");
+			close(client_fd);
+			continue;
+		}
+		*client_fd_arg = client_fd;
 
-		pthread_create(&this_thread, NULL, send_response, (void *)&client_fd);
-		pthread_detach(this_thread);
+		pthread_t this_thread;
+		int thread_error = pthread_create(&this_thread, NULL, send_response, client_fd_arg);
+		if (thread_error != 0) {
+			printf("Thread creation failed: %s\n", strerror(thread_error));
+			close(client_fd);
+			free(client_fd_arg);
+			continue;
+		}
+
+		thread_error = pthread_detach(this_thread);
+		if (thread_error != 0) {
+			printf("Thread detach failed: %s\n", strerror(thread_error));
+			pthread_join(this_thread, NULL);
+		}
 	}
 
 	close(server_fd);
