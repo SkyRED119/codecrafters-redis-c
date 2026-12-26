@@ -8,8 +8,11 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <ctype.h>
 
 void *send_response(void *client_fd_ptr);
+char* bulk_string_handler(char *new_buf, char word[], int n);
+char* command_handler(char* new_buf, char *word);
 
 int main() {
 	// Disable output buffering
@@ -97,13 +100,62 @@ void *send_response(void *client_fd_ptr) {
 	free(client_fd_ptr);
 
 	char buf[1024];
-	const char *response = "+PONG\r\n";
+
 	while (true) {
 		ssize_t bytes_read = recv(client_fd, buf, sizeof(buf), 0);
 		if (bytes_read <= 0) break;
-		send(client_fd, response, strlen(response), 0);
+		
+		// RESP Parser
+		int num = 0;
+		int index = 1;
+		while (buf[index++] != '\r') {
+			num = (num * 10) + buf[index] - '0';
+		}
+
+		char *new_buf = buf + index + 1;
+
+		for (int i = 0; i < num; i++) {
+			int n = new_buf[1];
+			char word[n+1];
+			char *command = bulk_string_handler(new_buf, word, n);
+			const char *response = command_handler(new_buf, command);
+			send(client_fd, response, strlen(response), 0);
+		}
 	}
 
 	close(client_fd);
+	return NULL;
+}
+
+char* bulk_string_handler(char *new_buf, char word[], int n) {
+	char lower_case_word[n];
+
+	new_buf += 4;
+	for (int i = 0; i < n; i++) {
+		word[i] = new_buf[i];
+		lower_case_word[i] = tolower(new_buf[i]);
+	}
+	word[n] = '\0';
+	lower_case_word[n] = '\0';
+
+	new_buf += n + 2;
+
+	return lower_case_word;
+}
+
+char* command_handler(char* new_buf, char *word) {
+	if (strcmp(word, "echo") == 0) {
+		int n = new_buf[1];
+		char echo_word[n+1];
+		bulk_string_handler(new_buf, echo_word, n);
+
+		char final_buffer[sizeof(echo_word) + 10];
+		snprintf(final_buffer, sizeof(final_buffer), "$%d\r\n%s\r\n", n, echo_word);
+		return final_buffer;
+	}
+	if (strcmp(word, "ping") == 0) {
+		return "+PONG\r\n";
+	}
+
 	return NULL;
 }
