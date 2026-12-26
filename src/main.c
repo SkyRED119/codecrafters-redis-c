@@ -8,11 +8,21 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <stdbool.h>
-#include <ctype.h>
+#include <strings.h>
 
 void *send_response(void *client_fd_ptr);
-char* bulk_string_handler(char *new_buf, char word[], int n);
-char* command_handler(char* new_buf, char *word);
+
+typedef struct {
+	const char *data;
+	size_t len;
+} resp_arg_t;
+
+static int parse_number_line(const char *buf, size_t len, size_t *pos,
+							 size_t max_value, size_t *value);
+static int parse_request(const char *buf, size_t len, resp_arg_t *args,
+						 size_t *arg_count, size_t *request_len);
+static int send_all(int client_fd, const char *buf, size_t len);
+static int handle_request(int client_fd, const resp_arg_t *args, size_t arg_count);
 
 int main() {
 	// Disable output buffering
@@ -99,63 +109,122 @@ void *send_response(void *client_fd_ptr) {
 	int client_fd = *(int *)client_fd_ptr;
 	free(client_fd_ptr);
 
-	char buf[1024];
+	char buf[4096];
+	size_t buffered = 0;
 
 	while (true) {
-		ssize_t bytes_read = recv(client_fd, buf, sizeof(buf), 0);
-		if (bytes_read <= 0) break;
-		
-		// RESP Parser
-		int num = 0;
-		int index = 1;
-		while (buf[index++] != '\r') {
-			num = (num * 10) + buf[index] - '0';
+		if (buffered == sizeof(buf)) {
+			fprintf(stderr, "Request exceeds the input buffer limit\n");
+			break;
 		}
 
-		char *new_buf = buf + index + 1;
+		ssize_t bytes_read = recv(client_fd, buf + buffered, sizeof(buf) - buffered, 0);
+		if (bytes_read < 0 && errno == EINTR) continue;
+		if (bytes_read <= 0) break;
+		buffered += (size_t)bytes_read;
 
-		for (int i = 0; i < num; i++) {
-			int n = new_buf[1];
-			char word[n+1];
-			char *command = bulk_string_handler(new_buf, word, n);
-			const char *response = command_handler(new_buf, command);
-			send(client_fd, response, strlen(response), 0);
+		while (buffered > 0) {
+			resp_arg_t args[16];
+			size_t arg_count = 0;
+			size_t request_len = 0;
+			int parsed = parse_request(buf, buffered, args, &arg_count, &request_len);
+			if (parsed == 0) break; // Wait for the rest of this request.
+			if (parsed < 0 || handle_request(client_fd, args, arg_count) < 0) {
+				buffered = 0;
+				goto done;
+			}
+
+			buffered -= request_len;
+			memmove(buf, buf + request_len, buffered);
 		}
 	}
 
+	done:
 	close(client_fd);
 	return NULL;
 }
 
-char* bulk_string_handler(char *new_buf, char word[], int n) {
-	char lower_case_word[n];
+static int parse_number_line(const char *buf, size_t len, size_t *pos,
+							 size_t max_value, size_t *value) {
+	size_t number = 0;
+	size_t i = *pos;
+	if (i == len) return 0;
+	if (buf[i] < '0' || buf[i] > '9') return -1;
 
-	new_buf += 4;
-	for (int i = 0; i < n; i++) {
-		word[i] = new_buf[i];
-		lower_case_word[i] = tolower(new_buf[i]);
+	while (i < len && buf[i] >= '0' && buf[i] <= '9') {
+		size_t digit = (size_t)(buf[i] - '0');
+		if (number > max_value / 10 ||
+			(number == max_value / 10 && digit > max_value % 10)) return -1;
+		number = number * 10 + digit;
+		i++;
 	}
-	word[n] = '\0';
-	lower_case_word[n] = '\0';
+	if (i == len) return 0;
+	if (buf[i] != '\r') return -1;
+	if (i + 1 == len) return 0;
+	if (buf[i + 1] != '\n') return -1;
 
-	new_buf += n + 2;
-
-	return lower_case_word;
+	*pos = i + 2;
+	*value = number;
+	return 1;
 }
 
-char* command_handler(char* new_buf, char *word) {
-	if (strcmp(word, "echo") == 0) {
-		int n = new_buf[1];
-		char echo_word[n+1];
-		bulk_string_handler(new_buf, echo_word, n);
+static int parse_request(const char *buf, size_t len, resp_arg_t *args,
+						 size_t *arg_count, size_t *request_len) {
+	size_t pos = 0;
+	size_t count = 0;
+	if (len == 0) return 0;
+	if (buf[pos++] != '*') return -1;
 
-		char final_buffer[sizeof(echo_word) + 10];
-		snprintf(final_buffer, sizeof(final_buffer), "$%d\r\n%s\r\n", n, echo_word);
-		return final_buffer;
-	}
-	if (strcmp(word, "ping") == 0) {
-		return "+PONG\r\n";
+	int result = parse_number_line(buf, len, &pos, 16, &count);
+	if (result <= 0) return result;
+	if (count == 0) return -1;
+
+	for (size_t i = 0; i < count; i++) {
+		if (pos == len) return 0;
+		if (buf[pos++] != '$') return -1;
+
+		size_t bulk_len = 0;
+		result = parse_number_line(buf, len, &pos, sizeof(char[4096]), &bulk_len);
+		if (result <= 0) return result;
+		if (bulk_len > len - pos || len - pos - bulk_len < 2) return 0;
+		if (buf[pos + bulk_len] != '\r' || buf[pos + bulk_len + 1] != '\n') return -1;
+
+		args[i].data = buf + pos;
+		args[i].len = bulk_len;
+		pos += bulk_len + 2;
 	}
 
-	return NULL;
+	*arg_count = count;
+	*request_len = pos;
+	return 1;
+}
+
+static int send_all(int client_fd, const char *buf, size_t len) {
+	while (len > 0) {
+		ssize_t sent = send(client_fd, buf, len, 0);
+		if (sent < 0 && errno == EINTR) continue;
+		if (sent <= 0) return -1;
+		buf += sent;
+		len -= (size_t)sent;
+	}
+	return 0;
+}
+
+static int handle_request(int client_fd, const resp_arg_t *args, size_t arg_count) {
+	if (args[0].len == 4 && strncasecmp(args[0].data, "PING", 4) == 0) {
+		return send_all(client_fd, "+PONG\r\n", 7);
+	}
+
+	if (args[0].len == 4 && strncasecmp(args[0].data, "ECHO", 4) == 0 && arg_count == 2) {
+		char header[32];
+		int header_len = snprintf(header, sizeof(header), "$%zu\r\n", args[1].len);
+		if (header_len < 0 || (size_t)header_len >= sizeof(header)) return -1;
+		if (send_all(client_fd, header, (size_t)header_len) < 0 ||
+			send_all(client_fd, args[1].data, args[1].len) < 0 ||
+			send_all(client_fd, "\r\n", 2) < 0) return -1;
+		return 0;
+	}
+
+	static const char error[] = "-ERR unknown or invalid command\r\n";
+	return send_all(client_fd, error, sizeof(error) - 1);
 }
