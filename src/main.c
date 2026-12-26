@@ -153,8 +153,7 @@ static int parse_number_line(const char *buf, size_t len, size_t *pos,
 
 	while (i < len && buf[i] >= '0' && buf[i] <= '9') {
 		size_t digit = (size_t)(buf[i] - '0');
-		if (number > max_value / 10 ||
-			(number == max_value / 10 && digit > max_value % 10)) return -1;
+		if (number > max_value) return -1;
 		number = number * 10 + digit;
 		i++;
 	}
@@ -224,6 +223,58 @@ static int handle_request(int client_fd, const resp_arg_t *args, size_t arg_coun
 			send_all(client_fd, "\r\n", 2) < 0) return -1;
 		return 0;
 	}
+
+    if (args[0].len == 3 && strncasecmp(args[0].data, "SET", 3) == 0 && arg_count == 3) {
+        const char *key = args[1].data;
+        size_t key_len = args[1].len;
+        const char *value = args[2].data;
+        size_t value_len = args[2].len;
+
+        FILE *fptr = fopen("db.txt", "a");
+        if (fptr == NULL) {
+            return send_all(client_fd, "-ERR Error opening db.txt\r\n", 29);
+        }
+
+        fprintf(fptr, "%.*s %.*s\n", 
+            (int)key_len, key,
+            (int)value_len, value
+        );
+
+        fflush(fptr);
+        fclose(fptr);
+        return send_all(client_fd, "+OK\r\n", 5);
+    }
+
+    if (args[0].len == 3 && strncasecmp(args[0].data, "GET", 3) == 0 && arg_count == 2) {
+        const char *key = args[1].data;
+        size_t key_len = args[1].len;
+
+        FILE *fptr = fopen("db.txt", "r");
+        if (fptr == NULL) {
+            return send_all(client_fd, "-ERR db.txt not found\r\n", 21);
+        }
+
+        char line[4096];
+        while (fgets(line, sizeof(line), fptr)) {
+            char read_key[100];
+            char read_value[100];
+            if (sscanf(line, "%99s %99s", read_key, read_value) == 2) {
+                if (strncmp(key, read_key, key_len) == 0) {
+                    fclose(fptr);
+                    char header[32];
+                    int header_len = snprintf(header, sizeof(header), "$%zu\r\n", strlen(read_value));
+                    if (header_len < 0 || (size_t)header_len >= sizeof(header)) return -1;
+                    if (send_all(client_fd, header, (size_t)header_len) < 0 ||
+                        send_all(client_fd, read_value, strlen(read_value)) < 0 ||
+                        send_all(client_fd, "\r\n", 2) < 0) return -1;
+                    return 0;
+                }
+            }
+        }
+        fclose(fptr);
+        const char *null_bulk_string = "$-1\r\n";
+        return send_all(client_fd, null_bulk_string, strlen(null_bulk_string));
+    }
 
 	static const char error[] = "-ERR unknown or invalid command\r\n";
 	return send_all(client_fd, error, sizeof(error) - 1);
